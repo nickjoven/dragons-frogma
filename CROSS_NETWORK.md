@@ -166,7 +166,73 @@ both `O(v)`, and steady state sits at the trivial tier at all times.
 
 ---
 
-## 7. Open parameters (next narrowing)
+## 7. Interface and medium decide trivial vs. unwieldy
+
+The split in §2–§3 is not intrinsic to the surfaces. A surface is trivial or
+unwieldy depending on **two choices that are ours to make**: the *interface*
+(what you actually put on the wire) and the *medium* (the latency / bandwidth /
+loss budget you put it on). The networked-games canon is the cleanest catalog of
+this tradeoff — the wire can carry **state**, **deltas**, or **operations**, and
+that choice dominates cost.
+
+| System | On the wire | Cost scales with | Determinism needed | Medium it fits |
+|---|---|---|---|---|
+| RTS lockstep (StarCraft, AoE) | **inputs / commands** | players, not world | total (same sim everywhere) | lossy WAN OK; latency-bound by the tick barrier |
+| FPS snapshot (Source/Quake) | **state deltas**, interest-culled | entities in view | none | low-latency, loss-tolerant |
+| Rollback (GGPO fighters) | inputs + **re-sim on miss** | input rate | total | low-latency; affordable only because re-sim is cheap |
+| Nix / Bazel | **pinned recipe + hashes** | the *delta* | total (pinned) | any; cache pull is set difference |
+| DB replication | statement (op) **or** row (state) | op rate vs. row count | statement mode needs it; row mode doesn't | LAN/WAN |
+| Git fetch | **objects you lack** (packfile) | missing hashes | n/a | any |
+
+The recurring lesson is the one you named: a world with **complex geometry can
+still be trivial on the network** if you ship the *recipe* (the few commands that
+generate it) instead of the *result* (the geometry itself). A thousand RTS units
+cost one command; a 4 GB toolchain costs one hash.
+
+### This sharpens our two planes into one rule
+
+- **Plane A = recipe shipping** — it is deterministic lockstep with the tick
+  barrier removed. We ship the pinned manifest (the orders); every client realizes
+  the same environment (determinism = pins / content-addressing); and we *don't*
+  pay lockstep's latency tax because there is no per-tick advance — the cost is
+  paid once, at admission. Nix and statement-based DB replication are the same shape.
+
+- **Plane B = state sync on a fat, short medium** — ports / services / clock are
+  live mutable state, like an FPS server's entities. Chatty state-sync and even a
+  barrier are affordable here *precisely because the medium is cheap*: a run's
+  coordination is usually co-located (same host, WSL↔Windows over localhost, LAN),
+  not WAN. Interest management = a run only sees its own port namespace.
+
+So the real trivialization test is **two gates, not one**:
+
+1. **Is it encodable as a recipe / hash?** Toolchains, browsers, images, config —
+   yes. **Ports — no**: you cannot ship "the bound socket" as a hash; binding is a
+   live operation with no static encoding. *That*, not ports-as-such, is why §3
+   sends ports to Plane B.
+2. **Is the medium affordable for the chosen interface?** A WAN-mounted fileshare
+   fails this even with the right interface — correct recipe, wrong medium.
+
+### Three corollaries the canon hands us
+
+- **The determinism caveat is one bug wearing three hats.** Lockstep desyncs on a
+  non-deterministic sim; statement-based replication breaks on `NOW()` / `RAND()`;
+  our manifest breaks on a `latest` tag or floating ref. Same failure. Recipe
+  shipping is trivial *only if the recipe is deterministic* — **pin everything,
+  forbid floating refs.**
+
+- **Keyframes bound the cold path.** Video ships periodic I-frames so a decoder
+  never replays from frame zero; we ship periodic **golden snapshots** (a fat base
+  image) so a T3 / bare client doesn't replay the whole op-log — it pulls the
+  nearest keyframe, then the delta. This is what keeps §5's T3 from degenerating.
+
+- **Prediction is affordable for the same reason rollback is.** Clients can
+  speculatively pre-warm the likely-next manifest (dead-reckoning toward T1); a
+  wrong guess is cheap to discard because re-converge is a delta pull — the
+  rollback bargain, trading cheap recompute for hidden latency.
+
+---
+
+## 8. Open parameters (next narrowing)
 
 - **Tolerable client lag.** §2 assumes *indefinite* Plane-A lag. A hard upper
   bound would shift Plane A from "eventual" to "bounded staleness" and add a
