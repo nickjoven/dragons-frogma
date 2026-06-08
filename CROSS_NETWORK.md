@@ -232,7 +232,67 @@ So the real trivialization test is **two gates, not one**:
 
 ---
 
-## 8. Open parameters (next narrowing)
+## 8. Medium assumptions per surface
+
+§7 made the medium the governing variable. Here it is pinned. The trap to avoid:
+**locality is necessary but not sufficient** — the WSL boundary is zero-distance
+yet hostile to small-file IO. So each surface is pinned on *two* axes, distance
+**and** per-operation cost, not just "co-located vs. remote."
+
+### Four medium classes
+
+| Class | Where | Latency | BW | Loss | Verdict |
+|---|---|---|---|---|---|
+| **M0 Loopback** | same host, kernel loopback / IPC | ~µs | very high | none | fat **and** short — state-sync and barriers are *free* |
+| **M1 VM-bridge** | same host, across WSL/VM boundary (9p / vsock) | **high per-op** | OK in bulk | none | short but **chatty-IO-hostile** — bulk-copy once, never stream small files |
+| **M2 LAN** | same site, switched ethernet | sub-ms | high | low | state-sync possible, but prefer deltas |
+| **M3 WAN/mirror** | internet → shared store / registry | high | variable | lossy-but-resumable, intermittent | recipe/hash + **delta only**; pull-based; offline-tolerant |
+
+The decisive point: **M1 is the counter-example to "co-located ⇒ cheap."** It is
+the same host, yet streaming a build tree across the 9p mount costs more than
+pulling it from a WAN mirror, because the cost is per-syscall, not per-byte.
+
+### Surface → medium → plane
+
+| Surface (guide §) | Lives on | Forced interface | Plane | Risk / knob |
+|---|---|---|---|---|
+| Toolchains, runtimes (§5) | **M3** mirror | pinned hash + delta pull | A | no local mirror ⇒ T2 explodes → regional/peer cache |
+| Container images (§4) | **M3** registry | digest + layer delta | A | already content-addressed; pin digests |
+| Browser revisions (§6) | **M3** download host | revision + binary delta | A | point `PLAYWRIGHT_DOWNLOAD_HOST` at the mirror |
+| Manifest / control channel | **M3**, thin | pull the manifest hash (the "orders") | A | pull-based ⇒ intermittent/offline tolerant |
+| Env / proxy / certs (§9) | rides the manifest | tiny, declarative inject | A | payload trivial on any medium |
+| **WSL ↔ Windows FS (§3)** | **M1** 9p bridge | keep each side's working set **native** (ext4 in-distro, NTFS on host); bulk-copy once | — | the hot-path trap; never stream small files across it |
+| Loopback ports (§8) | **M0** | exclusive bind, namespaced per run | B | cannot cross hosts — confine port coordination to one host |
+| Ephemeral services / fixtures | **M0** / local bridge | live state-sync | B | co-located by construction; barriers are free here |
+| Clock (§9) | host clock (M0) shared | shared reference | B | single-host run ⇒ trivial; cross-host run ⇒ NTP, bounded skew |
+| Results / traces / videos (output) | **M3**, append-only | content-address + resumable upload | A | large Playwright traces → upload deltas, retry on loss |
+
+### What this fixes about the A/B boundary
+
+The boundary is no longer a judgement call — it falls out of the medium:
+
+- Everything on **M3** is Plane A by force: the medium is long and lossy, so only
+  recipe/hash + delta survives it. This is most of the bootstrap guide.
+- Everything on **M0** can be Plane B *for free*: the medium is fat and short, so
+  live state-sync and even barriers cost nothing — but only within one host, which
+  is exactly why §3 namespaces ports per run instead of sharing them across machines.
+- **M1 belongs to neither interface naively.** It is the one surface where the
+  guidance is "don't put the working set on the wire *at all*" — partition so each
+  side touches only its native FS, and cross the bridge once, in bulk.
+
+### The standing assumption
+
+Unless stated otherwise this design assumes: **provisioning is M3** (clients pull
+pinned artifacts from a shared mirror over a WAN, possibly intermittent) and
+**per-run coordination is M0/M1, single-host** (a run's ports/services/clock live
+on one box; cross-host runs are the exception and pay NTP + LAN explicitly). If a
+deployment violates this — e.g. a run that must bind ports across two machines —
+that surface moves from M0 to M2/M3 and *must* re-encode from state-sync to a
+namespaced/recipe interface, or it becomes the unwieldy case §7 warns about.
+
+---
+
+## 9. Open parameters (next narrowing)
 
 - **Tolerable client lag.** §2 assumes *indefinite* Plane-A lag. A hard upper
   bound would shift Plane A from "eventual" to "bounded staleness" and add a
@@ -240,5 +300,7 @@ So the real trivialization test is **two gates, not one**:
 - **Fleet homogeneity.** Homogeneous Windows vs. mixed Windows/WSL/container
   changes whether one manifest fans out or the host keeps a manifest *per client
   class* (the pins differ, the planes and cost model do not).
-- **Mirror topology.** One shared mirror vs. peer-to-peer cache sharing among
-  clients changes the constant in T2's `bandwidth`, not the tier structure.
+- **Mirror placement (M3 constant).** §8 fixes provisioning as M3; what remains is
+  *where* the mirror sits — one central mirror vs. regional vs. peer-to-peer cache
+  sharing. This changes T2's `bandwidth` constant and the blast radius of a cold
+  client, not the tier structure or the planes.
