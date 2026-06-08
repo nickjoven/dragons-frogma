@@ -1,0 +1,36 @@
+# Plane-A version manifest — the build-parity contract.
+#
+# Both PCs MUST match every pin below before a co-op session starts. Runtime mods
+# read DD2's type layouts and memory via REFramework; those move with every game
+# patch, so a mismatch reads wrong offsets -> desync or crash. The PROTOCOL.md
+# `Hello` handshake enforces this on the wire (the admission gate). See
+# CROSS_NETWORK.md §7: a floating/`latest` pin is the determinism-desync bug.
+#
+# Copy to dd2coop.toml and fill the real values from each installed box. Leave
+# nothing as "latest".
+
+[game]
+name        = "Dragon's Dogma 2"
+steam_appid = 2054970          # DD2 on Steam
+build_id    = "FILL_ME"        # Steam build/manifest id of the installed game
+                               # (Steam > game > Properties > Updates, or the
+                               #  appmanifest_2054970.acf "buildid")
+
+[reframework]
+# praydog's REFramework — the RE Engine runtime mod framework (injects via dinput8.dll)
+version = "FILL_ME"            # exact release tag both PCs run
+sha256  = "FILL_ME"            # hash of dinput8.dll / reframework build
+
+[plugin]
+# This project's native co-op plugin (reframework/plugins/dd2coop.dll)
+name    = "dd2coop"
+version = "0.0.0"             # bump on every wire/behavior change
+sha256  = "FILL_ME"          # first 8 bytes go into Hello.plugin_hash
+
+[session]
+# v0 is strictly 2-peer over LAN.
+role      = "host"           # "host" (authoritative) | "client"
+bind_addr = "0.0.0.0"
+port      = 27800
+peer_addr = "FILL_ME"        # the other PC's LAN IP (client fills host's; host may pin client's)
+tick_hz   = 30               # AvatarState / MonsterState send rate
