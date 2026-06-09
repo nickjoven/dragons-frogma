@@ -1,0 +1,19 @@
+# Build output
+plugin/build/
+build/
+*.dll
+*.lib
+*.exp
+*.pdb
+*.obj
+
+# Local, filled-in session config (manifest example is tracked)
+manifest/dd2coop.toml
+
+# Editor / OS
+.vs/
+.vscode/
+.idea/
+*.user
+Thumbs.db
+.DS_Store
