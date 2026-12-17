@@ -4,7 +4,8 @@ The history of this repository was rewritten and force-pushed on 2026-12-17.
 Every commit id changed. Branch and tag names did not.
 
 What changed in a commit: its author and committer metadata was normalised,
-and a commit id quoted in a commit message now names the new commit.
+and where a commit message quotes a commit id of this repository, it now
+quotes the new id. Commit signatures were not carried over.
 In 8 of the 33 commits, file content changed as well: machine-specific
 file-system paths were replaced by placeholders. The tree id in the map is the
 new commit's tree.
